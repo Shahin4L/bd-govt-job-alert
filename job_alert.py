@@ -2,9 +2,9 @@ import os, sys, requests
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-API_KEY = os.environ["GEMINI_API_KEY"]
-TG_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-TG_CHAT = os.environ["TELEGRAM_CHAT_ID"]
+API_KEY = os.environ["GEMINI_API_KEY"].strip()
+TG_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+TG_CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 
 PROMPT = """আজকের তারিখ: {today} (বাংলাদেশ সময়)।
@@ -36,11 +36,17 @@ def ask_gemini():
         json={"contents": [{"parts": [{"text": PROMPT.format(today=today)}]}],
               "tools": [{"google_search": {}}]},
         timeout=300)
-        if not r.ok:
-        raise RuntimeError(f"Gemini {r.status_code}: {r.text[:300]}")
-    r.raise_for_status()
-    parts = r.json()["candidates"][0]["content"]["parts"]
-    return "\n".join(p["text"] for p in parts if "text" in p).strip()
+    if not r.ok:
+        raise RuntimeError(f"Gemini {r.status_code}: {r.text[:400]}")
+    data = r.json()
+    cands = data.get("candidates") or []
+    if not cands:
+        raise RuntimeError(f"Gemini empty response: {str(data)[:400]}")
+    parts = cands[0].get("content", {}).get("parts", [])
+    text = "\n".join(p["text"] for p in parts if "text" in p).strip()
+    if not text:
+        raise RuntimeError(f"Gemini no text: {str(data)[:400]}")
+    return text
 
 def send_telegram(text):
     for i in range(0, len(text), 3900):
@@ -54,5 +60,7 @@ if __name__ == "__main__":
     try:
         send_telegram("📋 আজকের সরকারি চাকরির সার্কুলার (গ্রেড ৬-১০)\n\n" + ask_gemini())
     except Exception as e:
-        send_telegram(f"⚠️ জব অ্যালার্ট স্ক্রিপ্টে সমস্যা: {type(e).__name__}")
+        msg = str(e)
+        print("ERROR:", msg)
+        send_telegram("⚠️ জব অ্যালার্ট স্ক্রিপ্টে সমস্যা: " + msg[:600])
         sys.exit(1)
