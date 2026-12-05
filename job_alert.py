@@ -36,6 +36,8 @@ def ask_gemini():
         json={"contents": [{"parts": [{"text": PROMPT.format(today=today)}]}],
               "tools": [{"google_search": {}}]},
         timeout=300)
+        if not r.ok:
+        raise RuntimeError(f"Gemini {r.status_code}: {r.text[:300]}")
     r.raise_for_status()
     parts = r.json()["candidates"][0]["content"]["parts"]
     return "\n".join(p["text"] for p in parts if "text" in p).strip()
