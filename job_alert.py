@@ -294,6 +294,7 @@ def select_jobs(rows, today, previous):
                 if keys & existing["keys"]:
                     if norm(job["title"]) not in {norm(t) for t in existing["titles"]}:
                         existing["titles"].append(job["title"])
+                        existing["vacancy"] = "পদভেদে আলাদা; সার্কুলার দেখুন"
                     existing["keys"].update(keys)
                     if job["grade"]:
                         existing["grade"] = ", ".join(str(g) for g in sorted(grade_numbers(existing["grade"]) | grade_numbers(job["grade"])))
@@ -314,13 +315,20 @@ def format_block(job, n, used_links):
              f"প্রকাশ: {job['published']} | শেষ তারিখ: {deadline}"]
     if job["start"]:
         lines.append(f"আবেদন শুরু: {job['start']}")
+    if job["deadline"] and (date.fromisoformat(job["deadline"]) - date.fromisoformat(job["published"])).days <= 7:
+        lines.append("⏳ আবেদনের সময়সীমা ৭ দিনের মধ্যে")
     if job["source"]:
         lines.append("উৎস: " + job["source"])
     # One occurrence of each canonical URL per report, even across pages.
     for label, url in (("সার্কুলার", job["circular_url"]), ("আবেদন", job["application_url"]), ("প্রকাশের উৎস", job["evidence"])):
-        if url and url_key(url) not in used_links:
-            used_links.add(url_key(url))
+        if not url:
+            continue
+        key = url_key(url)
+        if key not in used_links:
+            used_links[key] = n
             lines.append(f"{label}: {url}")
+        elif used_links[key] != n:
+            lines.append(f"{label}: {used_links[key]:02d} নম্বরের একই লিংক")
     return "\n".join(lines)
 
 
@@ -329,7 +337,7 @@ def units(s):
 
 
 def report_batches(jobs, now, mode):
-    used_links = set()
+    used_links = {}
     pages, page, keys = [], [], set()
     for n, job in enumerate(jobs, 1):
         block = format_block(job, n, used_links)
@@ -342,7 +350,7 @@ def report_batches(jobs, now, mode):
         pages.append((page, keys))
     head = (f"{HEADER}\n{now:%d-%b-%Y | %I:%M %p} (বাংলাদেশ সময়)\n"
             f"নতুন: {len(jobs)} | গ্রেড ৬–১০: {sum(bool(j['grade']) for j in jobs)} | গ্রেড অনিশ্চিত: {sum(not j['grade'] for j in jobs)}\n"
-            f"উৎস মোড: {mode}\nশুধু আজ প্রকাশিত | আবেদন আগে অফিসিয়াল বিজ্ঞপ্তি মিলিয়ে নিন।")
+            f"উৎস মোড: {mode}\nউৎসে আজ প্রকাশিত বলে উল্লেখ আছে | আবেদনের আগে অফিসিয়াল বিজ্ঞপ্তি মিলিয়ে নিন।")
     return [(f"{head}\nপর্ব {i}/{len(pages)}\n\n" + "\n\n".join(blocks), ids)
             for i, (blocks, ids) in enumerate(pages, 1)]
 
