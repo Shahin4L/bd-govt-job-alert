@@ -1,55 +1,137 @@
+import json
+import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
+
 import job_alert as j
+
+NOW = j.datetime(2026, 12, 7, 20, tzinfo=j.TZ)
+TODAY = NOW.date()
+
+
+def row(**kw):
+    data = dict(organization="Example Agency", title="Engineer", grade=[9],
+                published_date="2026-12-07", deadline="2026-12-10",
+                application_url="https://example.teletalk.com.bd/",
+                circular_url="https://example.gov.bd/notices/42",
+                publication_source_url="https://example.gov.bd/notices/42", vacancy=2)
+    data.update(kw)
+    return data
 
 
 class JobAlertTests(unittest.TestCase):
-    def test_teletalk_listing(self):
-        html = '<div><h4>Example Agency (EXA)</h4><a href="/jobs/government/42">See Openings</a></div><h4>Private Jobs</h4>'
-        self.assertEqual(j.parse_source("Teletalk Alljobs", j.SOURCES[0][1], html),
-                         [("Example Agency (EXA)", "https://alljobs.teletalk.com.bd/jobs/government/42")])
+    def test_strict_today_and_grade(self):
+        rows = [row(), row(published_date="2026-12-06"), row(published_date=None),
+                row(published_date="2026-12-08"), row(deadline="2026-12-06"),
+                row(grade=[12]), row(publication_source_url=None)]
+        self.assertEqual(len(j.select_jobs(rows, TODAY, [])), 1)
 
-    def test_bpsc_listing(self):
-        html = '<a href="/circular">বিজ্ঞপ্তির ক্রমিক নম্বর ৭৮-৮২ (উচ্চতর)</a><a href="/other">অন্যান্য</a>'
-        self.assertEqual(len(j.parse_source("BPSC", j.SOURCES[1][1], html)), 1)
-        self.assertIsNone(j.official_url(j.SOURCES[0][1], "https://evil.example/job"))
+    def test_dhaka_midnight(self):
+        self.assertEqual(j.date_value("2026-12-06T18:01:00Z"), TODAY)
+        self.assertIsNone(j.date_value("today"))
 
-    def test_api_entries_filters_expired_and_deduplicates(self):
-        now = j.datetime(2026, 12, 7, tzinfo=j.ZoneInfo("Asia/Dhaka"))
-        row = {"job_title": "Engineer", "org_name": "Agency", "deadline_date": "2026-12-10",
-               "vacancy": 2, "application_site_url": "https://example.teletalk.com.bd/"}
-        old = dict(row, deadline_date="2026-12-06")
-        entries = j.api_job_entries([row, row, old], now)
-        self.assertEqual(len(entries), 1)
-        self.assertIn("৭ দিনের মধ্যে", entries[0][0])
-        self.assertIn("যাচাই প্রয়োজন", entries[0][0])
+    def test_urls_canonical_and_safe(self):
+        self.assertEqual(j.official_url("", "https://EXAMPLE.gov.bd/notices/42/?utm_source=x&b=2&a=1#x"),
+                         "https://example.gov.bd/notices/42?a=1&b=2")
+        self.assertIsNone(j.official_url("", "https://example.gov.bd.evil.test/notice"))
+        self.assertIsNone(j.official_url("", "https://user@example.gov.bd/notices/42"))
+        self.assertIsNone(j.official_url("https://example.gov.bd/", ""))
 
-    def test_message_chunks(self):
-        text = ("বাংলা তথ্য\n" * 900).strip()
-        chunks = j.split_message(text)
-        self.assertTrue(all(len(c) <= 3500 for c in chunks))
-        self.assertEqual("\n".join(chunks), text)
+    def test_same_circular_merges_roles_and_tracking(self):
+        jobs = j.select_jobs([row(), row(title="Officer", grade=[8], circular_url="https://example.gov.bd/notices/42?utm_medium=x"), row()], TODAY, [])
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["titles"], ["Engineer", "Officer"])
+        self.assertEqual(jobs[0]["grade"], "8, 9")
+        message = j.report_batches(jobs, NOW, "test")[0][0]
+        self.assertEqual(message.count("https://example.gov.bd/notices/42"), 1)
+
+    def test_shared_portal_different_circulars(self):
+        jobs = j.select_jobs([row(), row(title="Officer", circular_url="https://example.gov.bd/notices/43",
+                         publication_source_url="https://example.gov.bd/notices/43")], TODAY, [])
+        self.assertEqual(len(jobs), 2)
+        report = "\n".join(m for m, _ in j.report_batches(jobs, NOW, "test"))
+        self.assertEqual(report.count("https://example.teletalk.com.bd/"), 1)
+
+    def test_previous_delivery_is_excluded(self):
+        job = j.select_jobs([row()], TODAY, [])[0]
+        self.assertEqual(j.select_jobs([row(title="Changed title")], TODAY, job["keys"]), [])
+        self.assertEqual(j.select_jobs([row()], TODAY, job["keys"]), [])
+
+    def test_unknown_grade_is_marked(self):
+        jobs = j.select_jobs([row(grade=None)], TODAY, [])
+        self.assertEqual(len(jobs), 1)
+        self.assertIn("গ্রেড: যাচাই প্রয়োজন", j.report_batches(jobs, NOW, "test")[0][0])
+
+    def test_api_requires_explicit_publication_date(self):
+        base = {"job_title": "Engineer", "org_name": "Agency", "deadline_date": "2026-12-10",
+                "application_site_url": "https://example.teletalk.com.bd/"}
+        rows = j.api_rows([base, dict(base, created_at="2026-12-07"),
+                           dict(base, published_date="2026-12-06"),
+                           dict(base, published_date="2026-12-07")], NOW)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(j.select_jobs(rows, TODAY, [])), 1)
+
+    def test_bpsc_requires_labelled_publication_date(self):
+        html = '<tr><td><time itemprop="datePublished" datetime="2026-12-07"></time><a href="/notices/42">নিয়োগ বিজ্ঞপ্তি</a></td></tr>'
+        self.assertEqual(len(j.bpsc_rows(html, NOW)), 1)
+        self.assertEqual(j.bpsc_rows(html.replace('itemprop="datePublished"', ''), NOW), [])
+
+    def test_state_roundtrip_and_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sent.json"
+            self.assertEqual(j.load_state(p), {"keys": []})
+            j.save_state({"keys": ["a", "a", "b"]}, p)
+            self.assertEqual(j.load_state(p), {"keys": ["a", "b"]})
+            p.write_text("bad")
+            with self.assertRaises(j.AlertError):
+                j.load_state(p)
+
+    def test_pages_are_bounded_and_no_repeated_link(self):
+        rows = [row(title=f"Role {n}", circular_url=f"https://example.gov.bd/notices/{n}",
+                    publication_source_url=f"https://example.gov.bd/notices/{n}") for n in range(50)]
+        jobs = j.select_jobs(rows, TODAY, [])
+        batches = j.report_batches(jobs, NOW, "test")
+        self.assertGreater(len(batches), 1)
+        self.assertTrue(all(j.units(m) <= 4096 for m, _ in batches))
+        self.assertEqual("\n".join(m for m, _ in batches).count("https://example.teletalk.com.bd/"), 1)
+        self.assertEqual(set.union(*(ids for _, ids in batches)), set.union(*(job["keys"] for job in jobs)))
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     @patch("job_alert.requests.post")
     def test_quota_error(self, post):
         post.return_value.status_code = 429
         with self.assertRaisesRegex(j.AlertError, "429"):
-            j.ask_gemini()
+            j.ask_gemini(NOW)
 
+    @patch("job_alert.save_state")
     @patch("job_alert.send_telegram")
-    @patch("job_alert.fallback_report", return_value=("limited report", 2))
-    @patch("job_alert.ask_gemini", side_effect=j.AlertError("Gemini HTTP 429"))
-    def test_fallback_delivery(self, gemini, fallback, send):
+    @patch("job_alert.load_state", return_value={"keys": []})
+    @patch("job_alert.ask_gemini", return_value=[])
+    def test_empty_report_not_sent(self, gemini, load, send, save):
         self.assertEqual(j.main(), 0)
-        self.assertIn("limited report", send.call_args.args[0])
+        send.assert_not_called()
+        save.assert_not_called()
 
-    @patch("job_alert.send_telegram")
-    @patch("job_alert.fallback_report", return_value=("warning", 0))
-    @patch("job_alert.ask_gemini", side_effect=j.AlertError("Gemini HTTP 429"))
-    def test_empty_fallback_is_failure(self, gemini, fallback, send):
+    @patch("job_alert.send_telegram", side_effect=j.AlertError("Telegram error"))
+    @patch("job_alert.save_state")
+    @patch("job_alert.report_batches", return_value=[("sample", {"a"})])
+    @patch("job_alert.select_jobs", return_value=[{}])
+    @patch("job_alert.ask_gemini", return_value=[])
+    @patch("job_alert.load_state", return_value={"keys": []})
+    def test_failed_send_not_marked_delivered(self, load, gemini, select, batches, save, send):
         self.assertEqual(j.main(), 1)
-        send.assert_called_once()
+        save.assert_not_called()
+
+    @patch("job_alert.send_telegram", side_effect=[None, j.AlertError("Telegram error")])
+    @patch("job_alert.save_state")
+    @patch("job_alert.report_batches", return_value=[("first", {"a"}), ("second", {"b"})])
+    @patch("job_alert.select_jobs", return_value=[{}, {}])
+    @patch("job_alert.ask_gemini", return_value=[])
+    @patch("job_alert.load_state", return_value={"keys": []})
+    def test_partial_send_checkpoints_first_page(self, load, gemini, select, batches, save, send):
+        self.assertEqual(j.main(), 1)
+        save.assert_called_once_with({"keys": ["a"]})
 
     @patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "secret", "TELEGRAM_CHAT_ID": "test"})
     @patch("job_alert.requests.post")
