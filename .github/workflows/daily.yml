@@ -1,16 +1,31 @@
 name: Daily BD Govt Job Alert
 on:
   schedule:
-    - cron: "0 14 * * *"   # UTC 14:00 = বাংলাদেশ সময় রাত ৮:০০
+    - cron: "0 14 * * *" # UTC 14:00 = 8 PM Bangladesh time
   workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - job_alert.py
+      - test_job_alert.py
+      - requirements.txt
+      - .github/workflows/daily.yml
+permissions:
+  contents: read
+concurrency:
+  group: bd-govt-job-alert
+  cancel-in-progress: false
 jobs:
   alert:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install requests
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v test_job_alert
       - run: python job_alert.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
