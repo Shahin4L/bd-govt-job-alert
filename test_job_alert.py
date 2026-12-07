@@ -14,6 +14,16 @@ class JobAlertTests(unittest.TestCase):
         self.assertEqual(len(j.parse_source("BPSC", j.SOURCES[1][1], html)), 1)
         self.assertIsNone(j.official_url(j.SOURCES[0][1], "https://evil.example/job"))
 
+    def test_api_entries_filters_expired_and_deduplicates(self):
+        now = j.datetime(2026, 12, 7, tzinfo=j.ZoneInfo("Asia/Dhaka"))
+        row = {"job_title": "Engineer", "org_name": "Agency", "deadline_date": "2026-12-10",
+               "vacancy": 2, "application_site_url": "https://example.teletalk.com.bd/"}
+        old = dict(row, deadline_date="2026-12-06")
+        entries = j.api_job_entries([row, row, old], now)
+        self.assertEqual(len(entries), 1)
+        self.assertIn("৭ দিনের মধ্যে", entries[0][0])
+        self.assertIn("যাচাই প্রয়োজন", entries[0][0])
+
     def test_message_chunks(self):
         text = ("বাংলা তথ্য\n" * 900).strip()
         chunks = j.split_message(text)

@@ -124,6 +124,65 @@ def parse_source(name, url, html):
     return list(dict.fromkeys(entries))[:25]
 
 
+def api_job_entries(rows, now):
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = row.get("job_title_bn") or row.get("job_title")
+        org = row.get("org_name_bn") or row.get("org_name")
+        if not isinstance(title, str) or not isinstance(org, str):
+            continue
+        raw = row.get("deadline_date")
+        try:
+            deadline = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=ZoneInfo("Asia/Dhaka"))
+            deadline = deadline.astimezone(ZoneInfo("Asia/Dhaka"))
+        except (ValueError, TypeError):
+            continue
+        # Date-only values have no reliable time; retain today for manual checking.
+        if deadline.date() < now.date():
+            continue
+        link = official_url(SOURCES[0][1], row.get("application_site_url") or "")
+        if not link:
+            link = SOURCES[0][1]
+        vacancy = row.get("vacancy")
+        vacancy = str(vacancy) if isinstance(vacancy, (str, int)) and vacancy != "" else "পাওয়া যায়নি"
+        label = "৭ দিনের মধ্যে শেষ (তারিখ অনুযায়ী)" if (deadline.date() - now.date()).days <= 7 else "আবেদন শেষের তারিখ"
+        summary = f"{org} — {title}\nপদসংখ্যা: {vacancy} | {label}: {deadline:%d-%m-%Y}\nগ্রেড ও প্রকাশের তারিখ: যাচাই প্রয়োজন"
+        result.append((deadline, summary, link))
+    result.sort(key=lambda entry: entry[0])
+    return list(dict.fromkeys((title, link) for _, title, link in result))
+
+
+def teletalk_api_entries():
+    # Public search endpoint; small, bounded keyword requests, not exhaustive.
+    rows = []
+    for keyword in ("engineer", "officer", "director", "lecturer"):
+        try:
+            response = requests.get(
+                "https://alljobs.teletalk.com.bd/api/v1/published-jobs/search",
+                params={"searchKeyword": keyword},
+                headers={"User-Agent": UA["User-Agent"], "Accept": "application/json"},
+                timeout=(8, 12),
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                continue
+            jobs = data.get("govtJobs")
+            if not isinstance(jobs, list) and isinstance(data.get("data"), dict):
+                jobs = data["data"].get("govtJobs")
+            if isinstance(jobs, list):
+                rows.extend(jobs)
+        except (requests.RequestException, ValueError):
+            print("WARNING: Teletalk public search unavailable for " + keyword, flush=True)
+        time.sleep(0.4)
+    now = datetime.now(ZoneInfo("Asia/Dhaka"))
+    return api_job_entries(rows, now)[:12]
+
+
 def fallback_report(reason):
     lines = [
         "⚠️ সীমিত তথ্য মোড — " + reason,
@@ -134,6 +193,15 @@ def fallback_report(reason):
     count = 0
     for name, url in SOURCES:
         lines.extend(["", name, url])
+        if name == "Teletalk Alljobs":
+            api_entries = teletalk_api_entries()
+            if api_entries:
+                lines.append("কিছু পদভিত্তিক অনুসন্ধান ফল (সম্পূর্ণ তালিকা নয়):")
+                for title, link in api_entries:
+                    lines.append(f"• {title}\n{link}")
+                count += len(api_entries)
+                print(f"Teletalk public search: {len(api_entries)} entries", flush=True)
+                continue
         try:
             response = requests.get(url, headers=UA, timeout=(10, 25))
             response.raise_for_status()
