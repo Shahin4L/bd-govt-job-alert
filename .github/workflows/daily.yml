@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: "0 14 * * *" # UTC 14:00 = 8 PM Bangladesh time
   workflow_dispatch: {}
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -12,13 +14,10 @@ on:
       - .github/workflows/daily.yml
 permissions:
   contents: read
-concurrency:
-  group: bd-govt-job-alert
-  cancel-in-progress: false
 jobs:
-  alert:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,8 +25,38 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_job_alert
-      - run: python job_alert.py
+  alert:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: bd-govt-job-alert-delivery
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - name: Send only eligible new jobs
+        run: python job_alert.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Persist successful delivery history
+        if: always()
+        run: |
+          if [ ! -f data/sent_jobs.json ]; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/sent_jobs.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore: persist delivered circular fingerprints [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
