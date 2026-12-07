@@ -1,12 +1,21 @@
-# BD Govt Job Alert
+# BD Govt Job Alert — Smart Report V3
 
-Daily Telegram alerts for Bangladesh government/semi-government recruitment, targeting grades 6–10 and the existing 24–48 hour publication and 7-day deadline windows.
+Free-stack Telegram alerts for Bangladesh government/semi-government recruitment, targeting grades 6–10.
 
+## Fresh-only policy
 - Runs at 8 PM Bangladesh time (14:00 UTC), subject to GitHub schedule delays.
-- Run manually under Actions → Daily BD Govt Job Alert → Run workflow. Relevant pushes to main also run tests and send an alert.
-- Repository secrets: GEMINI_API_KEY (optional, enables grounded AI report), TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (required).
-- Gemini quota, connectivity, or ungrounded response: automatically reads public Teletalk Alljobs and BPSC listings. Teletalk public search is attempted with four bounded role keywords before HTML fallback. Expired dates are excluded from API results; upcoming deadlines and vacancy counts are displayed when present. This limited mode is explicitly unverified; it cannot guarantee grade, date, vacancy count, or deadline accuracy and may miss listings. Verify the official circular before applying.
-- If both sources produce no extractable entries, the bot sends a warning with source links and the workflow fails visibly. Telegram delivery errors also fail visibly.
-- No billing changes or additional API keys required for fallback.
+- Accepts only explicit publication dates matching the current calendar date in Asia/Dhaka. Yesterday, undated, future, expired and known out-of-range grade records are excluded. Unknown grades are explicitly labelled.
+- Google-grounded Gemini results must contain structured records with official publication-source URLs; grounded dates are source-reported, not independently verified against every original document.
+- Fallback uses four bounded Teletalk public API searches and explicitly publication-labelled BPSC rows only. Undated listings are withheld, even if active. Limited sources are not exhaustive; a failed/limited search does not prove no new jobs exist.
+- No Telegram message when no eligible new job remains. Limited fallback with no dated results fails visibly in Actions rather than delivering stale listings.
+- Group multiple roles from the same identifiable circular; remove tracking parameters and repeated canonical URLs. A shared application portal is shown once per report, with references from subsequent entries, without suppressing distinct jobs.
+- Display organization, positions, grade, vacancy, publication date, application start, deadline, source and distinct links; missing fields are labelled. Highlight a deadline within 7 days only for today's new circulars.
+- Persist hashed job and specific circular identities in `data/sent_jobs.json` after successful Telegram messages. Serialized delivery jobs commit history to main even after partial delivery failures. No credentials or personal chat information are stored. Do not reset it. Initial history cannot reconstruct messages sent before V3; same-day legacy messages might appear once. Network timeout after Telegram accepted a message, runner interruption or history push failure can still cause a duplicate; exactly-once delivery is not guaranteed.
+
+## Running and verification
+- Repository secrets: GEMINI_API_KEY (optional), TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (required).
+- GitHub Actions runs tests on pull requests and relevant pushes. Neither sends Telegram messages. Only scheduled or manually dispatched runs on main send eligible alerts.
+- The alert job needs repository contents write permission for history persistence. Branch protection must permit its non-force history commits. A failed history push is visible in Actions.
+- Manual run: Actions → Daily BD Govt Job Alert → Run workflow → main. Verify Actions logs and Telegram; a run with no new entries intentionally sends nothing.
 - Local tests: `python -m pip install -r requirements.txt`, then `python -m unittest -v test_job_alert`.
-- Gemini quota: https://ai.dev/rate-limit ; GitHub Actions logs show the active mode and Telegram delivery status without printing credentials.
+- Existing secrets and schedule are unchanged. No paid services or new keys required; Gemini and GitHub service quotas still apply.
