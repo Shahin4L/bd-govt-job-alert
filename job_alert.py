@@ -44,19 +44,26 @@ def norm(value):
 
 
 def date_value(raw):
-    """Only explicit ISO publication/deadline dates, never infer from crawl time."""
+    """Only explicit dates; never infer publication from crawl or deadline."""
     if not isinstance(raw, str):
         return None
     raw = raw.strip().translate(BN)
     try:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
             return date.fromisoformat(raw)
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ].+", raw):
-            return None
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return (parsed.replace(tzinfo=TZ) if parsed.tzinfo is None else parsed.astimezone(TZ)).date()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ].+", raw):
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return (parsed.replace(tzinfo=TZ) if parsed.tzinfo is None else parsed.astimezone(TZ)).date()
+        if re.fullmatch(r"\d{1,2}[-/]\d{1,2}[-/]\d{4}", raw):
+            return datetime.strptime(raw.replace("/", "-"), "%d-%m-%Y").date()
+        for fmt in ("%d %b %Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(raw, fmt).date()
+            except ValueError:
+                pass
     except ValueError:
-        return None
+        pass
+    return None
 
 
 def official_url(base, href):
@@ -203,6 +210,11 @@ def bpsc_rows(html, now):
         # A generic timestamp is not proof of publication: require a publication label.
         times = tr.select('time[itemprop="datePublished"][datetime], [data-published-date]')
         published = next((t.get("datetime") or t.get("data-published-date") for t in times), None)
+        if not published:
+            # Only an explicitly labelled publication date in this same row.
+            text = tr.get_text(" ", strip=True).translate(BN)
+            match = re.search(r"(?:প্রকাশের\s*তারিখ|প্রকাশিত\s*তারিখ|publication\s*date|published\s*on)\s*[:：–—-]?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4})", text, re.I)
+            published = match.group(1) if match else None
         if date_value(published) != now.date():
             continue
         for a in tr.find_all("a", href=True):
@@ -282,28 +294,33 @@ def save_state(state, path=STATE):
 
 def select_jobs(rows, today, previous):
     accepted = []
-    seen = set(previous)
+    previous = set(previous)
     for row in rows:
         job = normalize_job(row, today)
         if job is None:
             continue
         keys = identity_keys(job)
-        if keys & seen:
-            # Same circular in this scan may have multiple roles; retain their titles.
-            for existing in accepted:
-                if keys & existing["keys"]:
-                    if norm(job["title"]) not in {norm(t) for t in existing["titles"]}:
-                        existing["titles"].append(job["title"])
-                        existing["vacancy"] = "পদভেদে আলাদা; সার্কুলার দেখুন"
-                    existing["keys"].update(keys)
-                    if job["grade"]:
-                        existing["grade"] = ", ".join(str(g) for g in sorted(grade_numbers(existing["grade"]) | grade_numbers(job["grade"])))
-                    break
-            seen.update(keys)
+        if keys & previous:
             continue
-        seen.update(keys)
-        job["keys"], job["titles"] = keys, [job["title"]]
-        accepted.append(job)
+        overlaps = [existing for existing in accepted if keys & existing["keys"]]
+        if not overlaps:
+            job["keys"], job["titles"] = keys, [job["title"]]
+            accepted.append(job)
+            continue
+        existing = overlaps[0]
+        # A bridging record can connect two previously separate groups.
+        for other in overlaps[1:] + [dict(job, keys=keys, titles=[job["title"]])]:
+            for title in other["titles"]:
+                if norm(title) not in {norm(t) for t in existing["titles"]}:
+                    existing["titles"].append(title)
+                    existing["vacancy"] = "পদভেদে আলাদা; সার্কুলার দেখুন"
+            existing["keys"].update(other["keys"])
+            existing["grade"] = ", ".join(str(g) for g in sorted(grade_numbers(existing["grade"]) | grade_numbers(other["grade"])))
+            for field in ("circular_url", "application_url", "source", "deadline", "start"):
+                if not existing[field] and other[field]:
+                    existing[field] = other[field]
+        for other in overlaps[1:]:
+            accepted.remove(other)
     return sorted(accepted, key=lambda j: (not bool(j["grade"]), j["deadline"] or "9999", norm(j["organization"])))
 
 
@@ -313,12 +330,10 @@ def format_block(job, n, used_links):
     lines = [f"{n:02d}. {job['organization']}", f"পদ: {clean(' / '.join(job['titles']), 360)}",
              f"গ্রেড: {grade} | পদসংখ্যা: {job['vacancy'] or UNKNOWN}",
              f"প্রকাশ: {job['published']} | শেষ তারিখ: {deadline}"]
-    if job["start"]:
-        lines.append(f"আবেদন শুরু: {job['start']}")
+    lines.append(f"আবেদন শুরু: {job['start'] or UNKNOWN}")
     if job["deadline"] and (date.fromisoformat(job["deadline"]) - date.fromisoformat(job["published"])).days <= 7:
         lines.append("⏳ আবেদনের সময়সীমা ৭ দিনের মধ্যে")
-    if job["source"]:
-        lines.append("উৎস: " + job["source"])
+    lines.append("উৎস: " + (job["source"] or "সরকারি প্রকাশনা"))
     # One occurrence of each canonical URL per report, even across pages.
     for label, url in (("সার্কুলার", job["circular_url"]), ("আবেদন", job["application_url"]), ("প্রকাশের উৎস", job["evidence"])):
         if not url:
@@ -350,7 +365,7 @@ def report_batches(jobs, now, mode):
         pages.append((page, keys))
     head = (f"{HEADER}\n{now:%d-%b-%Y | %I:%M %p} (বাংলাদেশ সময়)\n"
             f"নতুন: {len(jobs)} | গ্রেড ৬–১০: {sum(bool(j['grade']) for j in jobs)} | গ্রেড অনিশ্চিত: {sum(not j['grade'] for j in jobs)}\n"
-            f"উৎস মোড: {mode}\nউৎসে আজ প্রকাশিত বলে উল্লেখ আছে | আবেদনের আগে অফিসিয়াল বিজ্ঞপ্তি মিলিয়ে নিন।")
+            f"উৎস: {mode}\nশুধু আজ প্রকাশিত | আবেদনের আগে অফিসিয়াল বিজ্ঞপ্তি যাচাই করুন।")
     return [(f"{head}\nপর্ব {i}/{len(pages)}\n\n" + "\n\n".join(blocks), ids)
             for i, (blocks, ids) in enumerate(pages, 1)]
 
