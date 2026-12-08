@@ -142,5 +142,22 @@ class JobAlertTests(unittest.TestCase):
             j.send_telegram("hello")
 
 
+class AdditionalReportTests(unittest.TestCase):
+    def test_labelled_bangla_publication_date(self):
+        html = '<tr><td>প্রকাশের তারিখ: ০৭-১২-২০২৬</td><td><a href="/notices/42">নিয়োগ বিজ্ঞপ্তি</a></td></tr>'
+        self.assertEqual(len(j.bpsc_rows(html, NOW)), 1)
+        self.assertEqual(j.bpsc_rows(html.replace("প্রকাশের তারিখ", "শেষ তারিখ"), NOW), [])
+        self.assertEqual(j.bpsc_rows(html.replace("০৭-", "০৬-"), NOW), [])
+
+    def test_bridging_sources_merge_two_groups(self):
+        a = row(title="Engineer", circular_url="https://example.gov.bd/notices/42", publication_source_url="https://example.gov.bd/notices/42")
+        b = row(title="Officer", circular_url="https://example.gov.bd/notices/43", publication_source_url="https://example.gov.bd/notices/43")
+        bridge = row(title="Director", circular_url="https://example.gov.bd/notices/42", publication_source_url="https://example.gov.bd/notices/43")
+        jobs = j.select_jobs([a, b, bridge], TODAY, [])
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(set(jobs[0]["titles"]), {"Engineer", "Officer", "Director"})
+        self.assertEqual(j.select_jobs([b], TODAY, jobs[0]["keys"]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
