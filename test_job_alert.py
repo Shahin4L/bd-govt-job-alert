@@ -159,5 +159,52 @@ class AdditionalReportTests(unittest.TestCase):
         self.assertEqual(j.select_jobs([b], TODAY, jobs[0]["keys"]), [])
 
 
+class FallbackStatusTests(unittest.TestCase):
+    @patch("job_alert.time.sleep")
+    @patch("job_alert.requests.get")
+    def test_empty_successful_fallback(self, get, sleep):
+        api = Mock()
+        api.json.return_value = {"govtJobs": []}
+        bpsc = Mock(text="<html></html>")
+        get.side_effect = [api, api, api, api, bpsc]
+        rows, warnings, usable = j.fallback_rows(NOW)
+        self.assertEqual(rows, [])
+        self.assertTrue(usable)
+        self.assertTrue(warnings)
+
+    @patch("job_alert.time.sleep")
+    @patch("job_alert.requests.get")
+    def test_undated_fallback_not_usable(self, get, sleep):
+        api = Mock()
+        api.json.return_value = {"govtJobs": [{"job_title": "Engineer"}]}
+        get.side_effect = [api, api, api, api, Mock(text="<html></html>")]
+        rows, warnings, usable = j.fallback_rows(NOW)
+        self.assertEqual(rows, [])
+        self.assertFalse(usable)
+
+    @patch("job_alert.time.sleep")
+    @patch("job_alert.requests.get", side_effect=j.requests.RequestException("offline"))
+    def test_total_outage_not_usable(self, get, sleep):
+        rows, warnings, usable = j.fallback_rows(NOW)
+        self.assertEqual(rows, [])
+        self.assertFalse(usable)
+
+    @patch("job_alert.send_telegram")
+    @patch("job_alert.load_state", return_value={"keys": []})
+    @patch("job_alert.ask_gemini", side_effect=j.AlertError("Gemini HTTP 429"))
+    @patch("job_alert.fallback_rows", return_value=([], ["limited"], True))
+    def test_degraded_empty_success_without_telegram(self, fallback, gemini, load, send):
+        self.assertEqual(j.main(), 0)
+        send.assert_not_called()
+
+    @patch("job_alert.send_telegram")
+    @patch("job_alert.load_state", return_value={"keys": []})
+    @patch("job_alert.ask_gemini", side_effect=j.AlertError("Gemini HTTP 429"))
+    @patch("job_alert.fallback_rows", return_value=([], ["unavailable"], False))
+    def test_real_source_failure_without_telegram(self, fallback, gemini, load, send):
+        self.assertEqual(j.main(), 1)
+        send.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

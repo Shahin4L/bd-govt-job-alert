@@ -248,8 +248,10 @@ def fallback_rows(now):
             warnings.append("Teletalk search unavailable: " + keyword)
         time.sleep(0.4)
     rows = api_rows(raw, now)
-    if raw and not any(isinstance(r, dict) and any(date_value(r.get(k)) for k in PUB_FIELDS) for r in raw):
-        warnings.append("Teletalk results lack explicit publication dates; withheld")
+    undated = sum(not isinstance(r, dict) or not any(date_value(r.get(k)) for k in PUB_FIELDS) for r in raw)
+    print(f"Teletalk fallback: {successes}/4 successful searches; {len(raw)} source records; {undated} undated; {len(rows)} dated today", flush=True)
+    if undated:
+        warnings.append(f"Teletalk records without explicit publication dates withheld: {undated}")
     try:
         response = requests.get(SOURCES[1][1], headers=UA, timeout=(10, 25))
         response.raise_for_status()
@@ -258,9 +260,12 @@ def fallback_rows(now):
         warnings.append("BPSC: only explicitly labelled publication dates are eligible")
     except requests.RequestException:
         warnings.append("BPSC request failed")
-    if not successes and not rows:
-        warnings.append("No usable dated source data")
-    return rows, warnings
+    # A successful bounded search with no eligible results is not an outage.
+    # Partial/undated coverage remains explicitly visible; do not claim nationwide completeness.
+    usable = successes == 4 and undated == 0
+    if not usable and not rows:
+        warnings.append("No usable complete Teletalk fallback search; coverage insufficient")
+    return rows, warnings, usable
 
 
 def identity_keys(job):
@@ -409,12 +414,15 @@ def main():
         except AlertError as exc:
             print(f"MODE: fallback; {exc}", flush=True)
             mode = "সীমিত সরকারি উৎস"
-            rows, warnings = fallback_rows(now)
+            rows, warnings, usable = fallback_rows(now)
             for warning in warnings:
                 print("WARNING: " + warning, flush=True)
-            if not rows and warnings:
-                print("No verified fresh listings; limited coverage, no Telegram report", flush=True)
+            print("::warning title=Limited search coverage::Gemini unavailable; only bounded official sources checked. No claim of nationwide completeness.", flush=True)
+            if not rows and not usable:
+                print("ERROR: insufficient dated source coverage; no Telegram report", flush=True)
                 return 1
+            if not rows:
+                print("DEGRADED: fallback search completed; no eligible fresh jobs found in checked sources", flush=True)
         jobs = select_jobs(rows, now.date(), state["keys"])
         if not jobs:
             print("No eligible new jobs; Telegram delivery skipped", flush=True)
