@@ -19,3 +19,6 @@ Free-stack Telegram alerts for Bangladesh government/semi-government recruitment
 - Manual run: Actions → Daily BD Govt Job Alert → Run workflow → main. Verify Actions logs and Telegram; a run with no new entries intentionally sends nothing.
 - Local tests: `python -m pip install -r requirements.txt`, then `python -m unittest -v test_job_alert`.
 - Existing secrets and schedule are unchanged. No paid services or new keys required; Gemini and GitHub service quotas still apply.
+
+## Production QA hardening — Government V3.3
+Current scheduled start (Bangladesh time): 20:07. This supersedes the original top-of-hour times; staggered minutes reduce peak-hour queue contention but GitHub does not guarantee exact timing. Live delivery fails closed if the permanent history is absent. Ambiguous Telegram responses are quarantined in history instead of automatically replayed (possible missed delivery; inspect Actions errors). Do not delete or restore an older history file. Strict freshness rules and no empty report behavior are retained. No paid dependencies added.
