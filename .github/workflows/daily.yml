@@ -1,7 +1,7 @@
 name: Daily BD Govt Job Alert
 on:
   schedule:
-    - cron: "0 14 * * *" # UTC 14:00 = 8 PM Bangladesh time
+    - cron: "7 14 * * *" # UTC 14:07 = 8:07 PM Bangladesh time
   workflow_dispatch: {}
   pull_request:
     branches: [main]
@@ -46,6 +46,7 @@ jobs:
       - name: Send only eligible new jobs
         run: python job_alert.py
         env:
+          REQUIRE_DELIVERY_HISTORY: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
