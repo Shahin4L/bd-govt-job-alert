@@ -206,5 +206,30 @@ class FallbackStatusTests(unittest.TestCase):
         send.assert_not_called()
 
 
+class ProductionSafetyTests(unittest.TestCase):
+    @patch.dict("os.environ", {"REQUIRE_DELIVERY_HISTORY": "1"})
+    def test_missing_live_history_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(j.AlertError):
+                j.load_state(Path(tmp) / "missing.json")
+
+    @patch("job_alert.send_telegram", side_effect=j.DeliveryUncertain("uncertain"))
+    @patch("job_alert.save_state")
+    @patch("job_alert.report_batches", return_value=[("sample", {"a"})])
+    @patch("job_alert.select_jobs", return_value=[{}])
+    @patch("job_alert.ask_gemini", return_value=[])
+    @patch("job_alert.load_state", return_value={"keys": []})
+    def test_uncertain_delivery_quarantined(self, load, gemini, select, batches, save, send):
+        self.assertEqual(j.main(), 1)
+        save.assert_called_once_with({"keys": ["a"]})
+
+    @patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "test"})
+    @patch("job_alert.requests.post", side_effect=j.requests.Timeout())
+    def test_timeout_not_retried(self, post):
+        with self.assertRaises(j.DeliveryUncertain):
+            j.send_telegram("test")
+        self.assertEqual(post.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

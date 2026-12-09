@@ -32,6 +32,10 @@ class AlertError(Exception):
     pass
 
 
+class DeliveryUncertain(AlertError):
+    pass
+
+
 def clean(value, limit=180):
     if not isinstance(value, (str, int)):
         return ""
@@ -280,6 +284,8 @@ def identity_keys(job):
 
 def load_state(path=STATE):
     if not path.exists():
+        if os.getenv("REQUIRE_DELIVERY_HISTORY") == "1":
+            raise AlertError("Delivery history missing; refusing to resend")
         return {"keys": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -388,11 +394,15 @@ def send_telegram(text):
                                      json={"chat_id": chat, "text": text, "disable_web_page_preview": True},
                                      timeout=(10, 40))
         except requests.RequestException:
-            raise AlertError("Telegram network error; delivery uncertain") from None
+            raise DeliveryUncertain("Telegram network error; delivery uncertain") from None
         try:
             data = response.json()
         except ValueError:
+            if response.ok or response.status_code >= 500:
+                raise DeliveryUncertain("Telegram response unreadable; delivery uncertain") from None
             data = {}
+        if not isinstance(data, dict):
+            raise DeliveryUncertain("Telegram response invalid; delivery uncertain")
         if response.ok and data.get("ok") is True:
             print("Telegram message delivered", flush=True)
             return
@@ -401,6 +411,8 @@ def send_telegram(text):
             if isinstance(delay, int) and 0 <= delay <= 60:
                 time.sleep(delay + 1)
                 continue
+        if response.status_code >= 500 or response.ok:
+            raise DeliveryUncertain("Telegram acceptance uncertain")
         raise AlertError(f"Telegram HTTP {response.status_code}; check bot and chat permissions")
 
 
@@ -428,7 +440,13 @@ def main():
             print("No eligible new jobs; Telegram delivery skipped", flush=True)
             return 0
         for message, ids in report_batches(jobs, now, mode):
-            send_telegram(message)
+            try:
+                send_telegram(message)
+            except DeliveryUncertain:
+                state["keys"].extend(ids)
+                save_state(state)
+                print("::error title=Delivery uncertain::Fingerprints quarantined; automatic replay prevented.", flush=True)
+                raise
             state["keys"].extend(ids)
             save_state(state)
         print(f"Delivered {len(jobs)} unique fresh circulars", flush=True)
