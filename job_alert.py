@@ -431,13 +431,15 @@ def main():
                 print("WARNING: " + warning, flush=True)
             print("::warning title=Limited search coverage::Gemini unavailable; only bounded official sources checked. No claim of nationwide completeness.", flush=True)
             if not rows and not usable:
-                print("ERROR: insufficient dated source coverage; no Telegram report", flush=True)
+                send_telegram(f"⚠️ Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nSource coverage unavailable. New jobs cannot be verified. No job history changed.")
+                print("ERROR: insufficient dated source coverage", flush=True)
                 return 1
             if not rows:
                 print("DEGRADED: fallback search completed; no eligible fresh jobs found in checked sources", flush=True)
         jobs = select_jobs(rows, now.date(), state["keys"])
         if not jobs:
-            print("No eligible new jobs; Telegram delivery skipped", flush=True)
+            send_telegram(f"Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nNew eligible jobs: 0\nCoverage: {mode}\n" + ("Warning: Gemini unavailable; scan incomplete." if mode != "Grounded search" else "Scan completed for checked sources."))
+            print("No eligible new jobs; scan status delivered", flush=True)
             return 0
         for message, ids in report_batches(jobs, now, mode):
             try:
