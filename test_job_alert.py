@@ -110,7 +110,7 @@ class JobAlertTests(unittest.TestCase):
     @patch("job_alert.ask_gemini", return_value=[])
     def test_empty_report_not_sent(self, gemini, load, send, save):
         self.assertEqual(j.main(), 0)
-        send.assert_not_called()
+        send.assert_called_once(); self.assertIn("New eligible jobs: 0", send.call_args.args[0])
         save.assert_not_called()
 
     @patch("job_alert.send_telegram", side_effect=j.AlertError("Telegram error"))
@@ -195,7 +195,7 @@ class FallbackStatusTests(unittest.TestCase):
     @patch("job_alert.fallback_rows", return_value=([], ["limited"], True))
     def test_degraded_empty_success_without_telegram(self, fallback, gemini, load, send):
         self.assertEqual(j.main(), 0)
-        send.assert_not_called()
+        send.assert_called_once(); self.assertIn("Warning: Gemini unavailable", send.call_args.args[0])
 
     @patch("job_alert.send_telegram")
     @patch("job_alert.load_state", return_value={"keys": []})
@@ -203,7 +203,7 @@ class FallbackStatusTests(unittest.TestCase):
     @patch("job_alert.fallback_rows", return_value=([], ["unavailable"], False))
     def test_real_source_failure_without_telegram(self, fallback, gemini, load, send):
         self.assertEqual(j.main(), 1)
-        send.assert_not_called()
+        send.assert_called_once(); self.assertIn("Source coverage unavailable", send.call_args.args[0])
 
 
 class ProductionSafetyTests(unittest.TestCase):
