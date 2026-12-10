@@ -27,7 +27,7 @@ jobs:
       - run: python -m unittest -v test_job_alert
   alert:
     needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -61,3 +61,28 @@ jobs:
           git commit -m "chore: persist delivered circular fingerprints [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main
+
+  failure_notice:
+    needs: [test, alert]
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]'))) && (needs.test.result == 'failure' || needs.alert.result == 'failure' || needs.alert.result == 'cancelled' || needs.alert.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Notify incomplete scan without replaying job alerts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import os
+          from job_alert import send_telegram
+          send_telegram("⚠️ Government Job Alert | Scan incomplete\n" + "চাকরি নেই বলে নিশ্চিত হওয়া যায়নি। Details: " + os.environ["RUN_URL"])
+          PY
