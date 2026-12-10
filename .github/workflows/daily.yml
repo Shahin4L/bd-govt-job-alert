@@ -46,6 +46,7 @@ jobs:
       - name: Send only eligible new jobs
         run: python job_alert.py
         env:
+          JOB_RECOVERY_DAYS: '2'
           REQUIRE_DELIVERY_HISTORY: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
