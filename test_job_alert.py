@@ -231,5 +231,18 @@ class ProductionSafetyTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
 
 
+
+
+class RecoveryWindowTests(unittest.TestCase):
+    @patch.dict("os.environ", {"JOB_RECOVERY_DAYS": "2"})
+    def test_bounded_publication_recovery(self):
+        from datetime import date, timedelta
+        today = date(2026, 12, 10)
+        self.assertTrue(j.publication_in_window(today, today))
+        self.assertTrue(j.publication_in_window(today - timedelta(days=2), today))
+        self.assertFalse(j.publication_in_window(today - timedelta(days=3), today))
+        self.assertFalse(j.publication_in_window(today + timedelta(days=1), today))
+        self.assertFalse(j.publication_in_window(None, today))
+
 if __name__ == "__main__":
     unittest.main()
