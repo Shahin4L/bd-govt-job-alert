@@ -447,7 +447,7 @@ def main():
                 print("DEGRADED: fallback search completed; no eligible fresh jobs found in checked sources", flush=True)
         jobs = select_jobs(rows, now.date(), state["keys"])
         if not jobs:
-            send_telegram(f"Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nNew eligible jobs: 0\nCoverage: {mode}\n" + ("Warning: Gemini unavailable; scan incomplete." if mode != "Grounded search" else "Scan completed for checked sources."))
+            send_telegram(f"Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nNew eligible jobs: 0\nCoverage: {mode}\nআজকের ও recovery window-এর যাচাইকৃত উৎসে নতুন যোগ্য চাকরি পাওয়া যায়নি।\nউৎস: https://alljobs.teletalk.com.bd/\nরিপোর্ট: https://github.com/Shahin4L/bd-govt-job-alert/actions\n" + ("Warning: Gemini unavailable; scan incomplete." if mode != "Grounded search" else "Scan completed for checked sources."))
             print("No eligible new jobs; scan status delivered", flush=True)
             return 0
         for message, ids in report_batches(jobs, now, mode):
