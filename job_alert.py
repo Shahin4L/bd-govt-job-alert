@@ -431,6 +431,8 @@ def main():
         state = load_state()
         mode = "Grounded search"
         try:
+            if os.getenv("OFFICIAL_SOURCES_ONLY") == "1":
+                raise AlertError("Grounded search disabled by zero-cost policy")
             rows = ask_gemini(now)
         except AlertError as exc:
             print(f"MODE: fallback; {exc}", flush=True)
@@ -438,7 +440,7 @@ def main():
             rows, warnings, usable = fallback_rows(now)
             for warning in warnings:
                 print("WARNING: " + warning, flush=True)
-            print("::warning title=Limited search coverage::Gemini unavailable; only bounded official sources checked. No claim of nationwide completeness.", flush=True)
+            print("::warning title=Limited search coverage::Only bounded official sources checked. No claim of nationwide completeness.", flush=True)
             if not rows and not usable:
                 send_telegram(f"⚠️ Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nSource coverage unavailable. New jobs cannot be verified. No job history changed.")
                 print("ERROR: insufficient dated source coverage", flush=True)
@@ -447,7 +449,7 @@ def main():
                 print("DEGRADED: fallback search completed; no eligible fresh jobs found in checked sources", flush=True)
         jobs = select_jobs(rows, now.date(), state["keys"])
         if not jobs:
-            send_telegram(f"Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nNew eligible jobs: 0\nCoverage: {mode}\nআজকের ও recovery window-এর যাচাইকৃত উৎসে নতুন যোগ্য চাকরি পাওয়া যায়নি।\nউৎস: https://alljobs.teletalk.com.bd/\nরিপোর্ট: https://github.com/Shahin4L/bd-govt-job-alert/actions\n" + ("Warning: Gemini unavailable; scan incomplete." if mode != "Grounded search" else "Scan completed for checked sources."))
+            send_telegram(f"Government Job Alert | {now:%d-%b-%Y %I:%M %p} (BD)\nNew eligible jobs: 0\nCoverage: {mode}\nআজকের ও recovery window-এর যাচাইকৃত উৎসে নতুন যোগ্য চাকরি পাওয়া যায়নি।\nউৎস: https://alljobs.teletalk.com.bd/\nরিপোর্ট: https://github.com/Shahin4L/bd-govt-job-alert/actions\n" + (("সীমিত সরকারি উৎস যাচাই করা হয়েছে; দেশব্যাপী পূর্ণাঙ্গ ফলাফল নয়।" if os.getenv("OFFICIAL_SOURCES_ONLY") == "1" else "Warning: Gemini unavailable; scan incomplete.") if mode != "Grounded search" else "Scan completed for checked sources."))
             print("No eligible new jobs; scan status delivered", flush=True)
             return 0
         for message, ids in report_batches(jobs, now, mode):
