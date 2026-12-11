@@ -1,7 +1,8 @@
 name: Daily BD Govt Job Alert
 on:
   schedule:
-    - cron: '35 13 * * *' # Asia/Dhaka 19:35 daily
+    - cron: '35 13 * * *' # Asia/Dhaka 19:35 primary
+    - cron: '42 14 * * *' # Asia/Dhaka 20:42 backup; gate prevents replay
   workflow_dispatch: {}
   pull_request:
     branches: [main]
@@ -15,6 +16,98 @@ on:
 permissions:
   contents: read
 jobs:
+  schedule_gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      deliver: ${{ steps.gate.outputs.deliver }}
+    steps:
+      - name: Verify and claim one scheduled run per Dhaka evening
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIMARY_UTC: '13:35'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          from datetime import datetime, timedelta, timezone
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          dhaka = ZoneInfo("Asia/Dhaka")
+
+          def parse(stamp):
+              return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+          def first_of_evening(runs, current_id, start, end):
+              candidates = [r for r in runs if start <= parse(r["created_at"]) < end]
+              if not any(str(r["id"]) == current_id for r in candidates):
+                  return None
+              return str(min(candidates, key=lambda r: r["run_number"])["id"]) == current_id
+
+          def self_test():
+              start, end = parse("2026-12-12T13:35:00Z"), parse("2026-12-12T18:00:00Z")
+              def run(id, n, created):
+                  return dict(id=id, run_number=n, created_at=created)
+              primary = run(11, 20, "2026-12-12T13:40:00Z")
+              backup = run(12, 21, "2026-12-12T14:45:00Z")
+              late = run(13, 22, "2026-12-12T15:00:00Z")
+              old = run(10, 19, "2026-12-11T14:40:00Z")
+              too_early = run(9, 18, "2026-12-12T06:00:00Z")
+              assert first_of_evening([backup, primary], "11", start, end) is True
+              assert first_of_evening([backup, primary], "12", start, end) is False
+              assert first_of_evening([old, too_early, backup], "12", start, end) is True
+              assert first_of_evening([late, backup], "13", start, end) is False
+              assert first_of_evening([primary], "12", start, end) is None
+              print("Schedule gate: five checks passed")
+
+          def gate():
+              if os.environ["GITHUB_EVENT_NAME"] != "schedule":
+                  return True
+              if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+                  print("Skipping re-run of scheduled digest")
+                  return False
+              now = datetime.now(timezone.utc)
+              day = now.astimezone(dhaka).date()
+              h, m = map(int, os.environ["PRIMARY_UTC"].split(":"))
+              start = datetime(day.year, day.month, day.day, h, m, tzinfo=timezone.utc)
+              end = start.replace(hour=18, minute=0)
+              if not start <= now < end:
+                  print("Skipping outside the permitted Dhaka evening")
+                  return False
+              query = urlencode(dict(event="schedule", branch="main", per_page=100,
+                                     created=start.isoformat() + ".." + (end-timedelta(seconds=1)).isoformat()))
+              url = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"]
+              url += "/actions/workflows/daily.yml/runs?" + query
+              request = Request(url, headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              for retry in range(3):
+                  with urlopen(request, timeout=15) as response:
+                      payload = json.load(response)
+                  runs = payload["workflow_runs"]
+                  if payload["total_count"] > len(runs):
+                      raise SystemExit("Schedule history is incomplete; refusing to send")
+                  selected = first_of_evening(runs, os.environ["GITHUB_RUN_ID"], start, end)
+                  if selected is not None:
+                      print("Eligible scheduled run" if selected else "Earlier scheduled run already exists; no replay")
+                      return selected
+                  if retry < 2:
+                      time.sleep(5)
+              raise SystemExit("Current run missing from Actions history; refusing to send")
+
+          self_test()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("deliver=" + str(gate()).lower(), file=output)
+          PY
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -26,8 +119,8 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_job_alert
   alert:
-    needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]')))
+    needs: [test, schedule_gate]
+    if: needs.schedule_gate.outputs.deliver == 'true' && (github.event_name != 'schedule' || github.run_attempt == 1) && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -64,8 +157,8 @@ jobs:
           git push origin HEAD:main
 
   failure_notice:
-    needs: [test, alert]
-    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]'))) && (needs.test.result == 'failure' || needs.alert.result == 'failure' || needs.alert.result == 'cancelled' || needs.alert.result == 'skipped')
+    needs: [test, alert, schedule_gate]
+    if: always() && needs.schedule_gate.outputs.deliver == 'true' && (github.event_name != 'schedule' || github.run_attempt == 1) && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-scan-verify]'))) && (needs.test.result == 'failure' || needs.alert.result == 'failure' || needs.alert.result == 'cancelled' || needs.alert.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
