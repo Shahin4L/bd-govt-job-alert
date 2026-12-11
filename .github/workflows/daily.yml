@@ -1,7 +1,7 @@
 name: Daily BD Govt Job Alert
 on:
   schedule:
-    - cron: "7 14 * * *" # UTC 14:07 = 8:07 PM Bangladesh time
+    - cron: '35 13 * * *' # Asia/Dhaka 19:35 daily
   workflow_dispatch: {}
   pull_request:
     branches: [main]
