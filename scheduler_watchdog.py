@@ -7,9 +7,9 @@ from job_alert import send_telegram
 
 TZ = ZoneInfo("Asia/Dhaka")
 SLOTS = {
-    "bd-govt-job-alert": [(20,7)],
-    "bd-private-job-alert": [(8,13),(14,13),(20,13)],
-    "bd-boesl-job-alert": [(8,19),(12,19),(16,19),(20,19)],
+    "bd-govt-job-alert": [(19,35)],
+    "bd-private-job-alert": [(20,0)],
+    "bd-boesl-job-alert": [(20,25)],
 }
 
 def audit_day(now):
@@ -45,11 +45,11 @@ def main():
     for repo,slots in SLOTS.items():
         lines.append(repo)
         try:
-            response = requests.get(f"https://api.github.com/repos/Shahin4L/{repo}/actions/workflows/daily.yml/runs",
+            response = requests.get(f"https://api.github.com/repos/Shahin4L/{repo}/actions/runs",
                 params={"event":"schedule","per_page":50,"created":f">={day.isoformat()}"},timeout=(10,20),
                 headers={"Accept":"application/vnd.github+json"})
             response.raise_for_status()
-            runs=response.json()["workflow_runs"]
+            runs=[r for r in response.json()["workflow_runs"] if r.get("path","").split("@")[0]==".github/workflows/daily.yml"]
             lines.extend(assess(runs,day,slots,now))
         except (requests.RequestException,ValueError,KeyError,TypeError):
             lines.append("⚠️ GitHub status unavailable; not verified")
